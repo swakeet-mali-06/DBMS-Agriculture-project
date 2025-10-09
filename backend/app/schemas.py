@@ -55,3 +55,9 @@ class RecommendationResponse(BaseModel):
     yield_prediction: YieldPrediction
 
 
+class AnalyzeAndSaveResponse(BaseModel):
+    id: int
+    analysis: SoilAnalysis
+    recommendations: RecommendationResponse
+
+

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Optional
-from ..schemas import AnalyzeRequest, AnalyzeResponse, RecommendationResponse
+from ..schemas import AnalyzeRequest, AnalyzeResponse, RecommendationResponse, AnalyzeAndSaveResponse
 from ..services.logic import analyze_conditions, get_recommendations
 from ..db import get_db
 from sqlalchemy.orm import Session
@@ -13,8 +13,26 @@ router = APIRouter()
 @router.post("/analyze", response_model=AnalyzeResponse)
 def analyze(req: AnalyzeRequest, db: Session = Depends(get_db)) -> AnalyzeResponse:
     try:
+        # Only compute and return analysis; do not persist to avoid duplicates
+        return analyze_conditions(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/recommendations", response_model=RecommendationResponse)
+def recommendations(req: AnalyzeRequest, db: Session = Depends(get_db)) -> RecommendationResponse:
+    try:
+        # Compute and return only, persistence is handled by /analyze-and-save
+        return get_recommendations(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/analyze-and-save", response_model=AnalyzeAndSaveResponse)
+def analyze_and_save(req: AnalyzeRequest, db: Session = Depends(get_db)) -> AnalyzeAndSaveResponse:
+    try:
         analysis = analyze_conditions(req)
-        # Save analysis skeleton entry; recommendations may be added later
+        recs = get_recommendations(req)
         entry = FarmerEntry(
             soil_type=req.soil_type,
             soil_ph=req.soil_ph,
@@ -24,34 +42,12 @@ def analyze(req: AnalyzeRequest, db: Session = Depends(get_db)) -> AnalyzeRespon
             season=req.season,
             location=req.location,
             analysis=analysis.model_dump(),
-            recommendations=None,
-        )
-        db.add(entry)
-        db.commit()
-        return analysis
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@router.post("/recommendations", response_model=RecommendationResponse)
-def recommendations(req: AnalyzeRequest, db: Session = Depends(get_db)) -> RecommendationResponse:
-    try:
-        recs = get_recommendations(req)
-        # Also persist a full entry with recommendations
-        entry = FarmerEntry(
-            soil_type=req.soil_type,
-            soil_ph=req.soil_ph,
-            temperature_c=req.temperature_c,
-            humidity_percent=req.humidity_percent,
-            rainfall_mm_per_month=req.rainfall_mm_per_month,
-            season=req.season,
-            location=req.location,
-            analysis=analyze_conditions(req).model_dump(),
             recommendations=recs.model_dump(),
         )
         db.add(entry)
         db.commit()
-        return recs
+        db.refresh(entry)
+        return AnalyzeAndSaveResponse(id=entry.id, analysis=analysis.analysis, recommendations=recs)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -25,4 +25,10 @@ export type RecommendationResponse = {
   yield_prediction: { expected_yield_index: number; tips: string[] }
 }
 
+export type AnalyzeAndSaveResponse = {
+  id: number
+  analysis: AnalyzeResponse['analysis']
+  recommendations: RecommendationResponse
+}
+
 
