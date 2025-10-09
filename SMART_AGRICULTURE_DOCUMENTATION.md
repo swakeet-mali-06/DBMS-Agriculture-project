@@ -1,4 +1,4 @@
-# 🌾 Smart Agriculture Web Application - Complete Technical Documentation
+Continue# 🌾 Smart Agriculture Web Application - Complete Technical Documentation
 
 ## Table of Contents
 1. [Application Overview](#application-overview)

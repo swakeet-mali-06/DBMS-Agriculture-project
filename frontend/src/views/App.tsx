@@ -17,6 +17,8 @@ import {
   Menu,
   X
 } from 'lucide-react'
+import { useEffect } from 'react'
+import axios from 'axios'
 
 function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return (
@@ -30,7 +32,50 @@ export default function App() {
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null)
   const [recs, setRecs] = useState<RecommendationResponse | null>(null)
   const [showMobileMenu, setShowMobileMenu] = useState(false)
-  const [currentPage, setCurrentPage] = useState<'home' | 'analyze'>('home')
+  const [currentPage, setCurrentPage] = useState<'home' | 'analyze' | 'db'>('home')
+
+  const [dbOverview, setDbOverview] = useState<any | null>(null)
+  const [dbTables, setDbTables] = useState<string[]>([])
+  const [selectedTable, setSelectedTable] = useState<string>('')
+  const [tableRows, setTableRows] = useState<any[]>([])
+  const [schema, setSchema] = useState<any | null>(null)
+
+  const API_BASE = (import.meta as any).env?.VITE_API_BASE || 'http://localhost:8000'
+
+  useEffect(() => {
+    if (currentPage === 'db') {
+      ;(async () => {
+        try {
+          const [ov, tbls, sch] = await Promise.all([
+            axios.get(`${API_BASE}/api/admin/db/overview`),
+            axios.get(`${API_BASE}/api/admin/db/tables`),
+            axios.get(`${API_BASE}/api/admin/db/schema`),
+          ])
+          setDbOverview(ov.data)
+          setDbTables(tbls.data.tables)
+          setSchema(sch.data.schema)
+          if (tbls.data.tables?.length && !selectedTable) {
+            setSelectedTable(tbls.data.tables[0])
+          }
+        } catch (e) {
+          console.error(e)
+        }
+      })()
+    }
+  }, [currentPage])
+
+  useEffect(() => {
+    if (currentPage === 'db' && selectedTable) {
+      ;(async () => {
+        try {
+          const { data } = await axios.get(`${API_BASE}/api/admin/db/data`, { params: { table: selectedTable, limit: 50, offset: 0 } })
+          setTableRows(data.rows)
+        } catch (e) {
+          console.error(e)
+        }
+      })()
+    }
+  }, [currentPage, selectedTable])
 
   const scrollToAnalyze = () => {
     setCurrentPage('analyze')
@@ -58,11 +103,9 @@ export default function App() {
 
             {/* Desktop Navigation */}
             <nav className="hidden md:flex items-center space-x-8">
-              <a href="#" className="text-dark-500 hover:text-primary-600 font-medium transition-colors">Home</a>
-              <button onClick={() => setCurrentPage('analyze')} className="text-dark-500 hover:text-primary-600 font-medium transition-colors">Analyze Soil</button>
-              <a href="#" className="text-dark-500 hover:text-primary-600 font-medium transition-colors">Weather</a>
-              <a href="#" className="text-dark-500 hover:text-primary-600 font-medium transition-colors">About</a>
-              <a href="#" className="text-dark-500 hover:text-primary-600 font-medium transition-colors">Contact</a>
+              <button onClick={() => setCurrentPage('home')} className={`text-dark-500 hover:text-primary-600 font-medium transition-colors ${currentPage==='home'?'text-primary-700':''}`}>Home</button>
+              <button onClick={() => setCurrentPage('analyze')} className={`text-dark-500 hover:text-primary-600 font-medium transition-colors ${currentPage==='analyze'?'text-primary-700':''}`}>Analyze Soil</button>
+              <button onClick={() => setCurrentPage('db')} className={`text-dark-500 hover:text-primary-600 font-medium transition-colors ${currentPage==='db'?'text-primary-700':''}`}>Database</button>
             </nav>
 
             {/* CTA Button */}
@@ -93,11 +136,9 @@ export default function App() {
               className="md:hidden py-4 border-t border-gray-200"
             >
               <nav className="flex flex-col space-y-4">
-                <a href="#" className="text-dark-500 hover:text-primary-600 font-medium">Home</a>
+                <button onClick={() => {setCurrentPage('home'); setShowMobileMenu(false)}} className="text-dark-500 hover:text-primary-600 font-medium text-left">Home</button>
                 <button onClick={() => {setCurrentPage('analyze'); setShowMobileMenu(false)}} className="text-dark-500 hover:text-primary-600 font-medium text-left">Analyze Soil</button>
-                <a href="#" className="text-dark-500 hover:text-primary-600 font-medium">Weather</a>
-                <a href="#" className="text-dark-500 hover:text-primary-600 font-medium">About</a>
-                <a href="#" className="text-dark-500 hover:text-primary-600 font-medium">Contact</a>
+                <button onClick={() => {setCurrentPage('db'); setShowMobileMenu(false)}} className="text-dark-500 hover:text-primary-600 font-medium text-left">Database</button>
                 <button onClick={scrollToAnalyze} className="btn-primary w-full mt-4">Start Analysis</button>
               </nav>
             </motion.div>
@@ -262,7 +303,7 @@ export default function App() {
         </div>
           </section>
         </>
-      ) : (
+      ) : currentPage === 'analyze' ? (
         /* Analysis Section */
         <section id="analyze-section" className="py-12">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -288,6 +329,104 @@ export default function App() {
               <Card className="p-6">
             <ResultsDashboard analysis={analysis} recs={recs} />
           </Card>
+            </div>
+        </div>
+      </section>
+      ) : (
+        /* Database Explorer */
+        <section className="py-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="mb-6">
+              <h2 className="text-3xl font-poppins font-bold text-dark-500">Database Explorer</h2>
+              <p className="text-dark-400">See counts, structure, and data stored in the app database.</p>
+            </div>
+
+            {/* Overview cards */}
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+              {dbOverview ? Object.entries(dbOverview.tables || {}).map(([k,v]: any, i) => (
+                <div key={k} className="card p-4">
+                  <div className="text-sm text-dark-400">{k}</div>
+                  <div className="text-2xl font-bold text-primary-700">{v as any}</div>
+                </div>
+              )) : (
+                <div className="text-dark-400">Loading overview…</div>
+              )}
+            </div>
+
+            {/* Schema + Data */}
+            <div className="grid lg:grid-cols-3 gap-6">
+              <Card className="p-4 lg:col-span-1">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="font-semibold">Tables</div>
+                </div>
+                <div className="space-y-2 max-h-[360px] overflow-auto pr-2">
+                  {dbTables.map(t => (
+                    <button key={t} onClick={() => setSelectedTable(t)} className={`w-full text-left px-3 py-2 rounded-lg border ${selectedTable===t? 'border-primary-300 bg-primary-50 text-primary-700':'border-gray-200 hover:bg-gray-50'}`}>
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </Card>
+
+              <Card className="p-4 lg:col-span-2">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="font-semibold">{selectedTable || 'Select a table'}</div>
+                </div>
+
+                {/* Columns */}
+                <div className="overflow-auto">
+                  {selectedTable && schema?.[selectedTable]?.columns ? (
+                    <table className="w-full text-sm mb-4">
+                      <thead>
+                        <tr className="text-left text-dark-400">
+                          <th className="py-2 pr-4">Column</th>
+                          <th className="py-2 pr-4">Type</th>
+                          <th className="py-2 pr-4">Nullable</th>
+                          <th className="py-2 pr-4">PK</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {schema[selectedTable].columns.map((c: any) => (
+                          <tr key={c.name} className="border-t">
+                            <td className="py-2 pr-4">{c.name}</td>
+                            <td className="py-2 pr-4">{c.type}</td>
+                            <td className="py-2 pr-4">{c.nullable ? 'Yes' : 'No'}</td>
+                            <td className="py-2 pr-4">{c.primary_key ? 'Yes' : 'No'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="text-dark-400">Select a table to see its columns.</div>
+                  )}
+                </div>
+
+                {/* Data rows */}
+                <div className="overflow-auto">
+                  {selectedTable && tableRows.length ? (
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-left text-dark-400">
+                          {Object.keys(tableRows[0]).map(h => (
+                            <th key={h} className="py-2 pr-4">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tableRows.map((r, idx) => (
+                          <tr key={idx} className="border-t">
+                            {Object.values(r).map((v, i) => (
+                              <td key={i} className="py-2 pr-4 whitespace-nowrap">{String(v)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="text-dark-400">{selectedTable ? 'No rows found.' : 'Select a table to preview data.'}</div>
+                  )}
+                </div>
+              </Card>
             </div>
         </div>
       </section>

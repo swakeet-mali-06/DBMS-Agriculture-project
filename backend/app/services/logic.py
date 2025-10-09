@@ -10,6 +10,9 @@ from ..schemas import (
     PestPreventionTip,
     YieldPrediction,
 )
+from sqlalchemy.orm import Session
+from ..db import get_db
+from ..models import CropInfo
 
 
 def _categorize_ph(ph: float) -> str:
@@ -131,6 +134,92 @@ def get_recommendations(req: AnalyzeRequest) -> RecommendationResponse:
             "Follow integrated nutrient management based on soil test",
         ],
     )
+
+    return RecommendationResponse(
+        recommended_crops=suggestions,
+        fertilizer=fertilizer,
+        irrigation=irrigation,
+        pest_tips=pest_tips,
+        yield_prediction=yield_prediction,
+    )
+
+
+def recommend_from_db(req: AnalyzeRequest, db: Session) -> RecommendationResponse | None:
+    season = req.season
+    soil_type = req.soil_type
+    ph = req.soil_ph
+    temp = req.temperature_c
+
+    # Try strict: season + soil_type
+    candidates = db.query(CropInfo).filter(
+        CropInfo.season == season,
+        CropInfo.soil_type == soil_type
+    ).all()
+    # Broaden: season only
+    if not candidates:
+        candidates = db.query(CropInfo).filter(CropInfo.season == season).all()
+    # Broaden: any cropinfo
+    if not candidates:
+        candidates = db.query(CropInfo).all()
+    if not candidates:
+        return None
+
+    scored = []
+    for c in candidates:
+        ph_penalty = 0.0
+        if c.ideal_ph_min is not None and c.ideal_ph_max is not None:
+            if ph < c.ideal_ph_min:
+                ph_penalty += (c.ideal_ph_min - ph)
+            elif ph > c.ideal_ph_max:
+                ph_penalty += (ph - c.ideal_ph_max)
+        temp_penalty = 0.0
+        if c.ideal_temp_min is not None and c.ideal_temp_max is not None:
+            if temp < c.ideal_temp_min:
+                temp_penalty += (c.ideal_temp_min - temp)
+            elif temp > c.ideal_temp_max:
+                temp_penalty += (temp - c.ideal_temp_max)
+        total_penalty = ph_penalty + temp_penalty
+        scored.append((total_penalty, c))
+
+    scored.sort(key=lambda x: x[0])
+    top = [c for _, c in scored[:5]]
+
+    suggestions = [
+        CropSuggestion(crop=t.crop_name, reason=f"Match for {season}; pH/Temp closeness score {round(_,2) if False else ''}")
+        for _, t in scored[:5]
+    ]
+
+    # fertilizer/irrigation same as before
+    if any(s.crop.lower() == 'rice' for s in suggestions):
+        fertilizer = FertilizerAdvice(npk_ratio="4:2:1", notes="Split nitrogen doses; add organic compost")
+        irrigation = IrrigationAdvice(method="Flood/controlled", notes="Maintain shallow standing water when needed")
+    elif any(s.crop.lower() == 'wheat' for s in suggestions):
+        fertilizer = FertilizerAdvice(npk_ratio="3:2:1", notes="Basal NPK and top-dress nitrogen at tillering")
+        irrigation = IrrigationAdvice(method="Flood/furrow", notes="Irrigate at CRI and heading")
+    else:
+        fertilizer = FertilizerAdvice(npk_ratio="2:1:1", notes="Adjust per soil test; add organic matter")
+        irrigation = IrrigationAdvice(method="Drip", notes="Efficient water use")
+
+    score = 0.0
+    score += 1.0 if _categorize_temp(req.temperature_c) == "moderate" else 0.5
+    score += 1.0 if _categorize_humidity(req.humidity_percent) == "moderate" else 0.5
+    score += 1.0 if _categorize_moisture(req.rainfall_mm_per_month) == "moderate" else 0.5
+    score += 1.0 if _categorize_ph(req.soil_ph) == "neutral" else 0.5
+    expected_yield_index = round((score / 4.0) * 100, 1)
+
+    yield_prediction = YieldPrediction(
+        expected_yield_index=expected_yield_index,
+        tips=[
+            "Incorporate well-decomposed compost",
+            "Mulch to conserve moisture",
+            "Follow soil-test-based nutrient management",
+        ],
+    )
+
+    pest_tips = [
+        PestPreventionTip(tip="Use neem-based bio-pesticides where appropriate"),
+        PestPreventionTip(tip="Adopt crop rotation and resistant varieties"),
+    ]
 
     return RecommendationResponse(
         recommended_crops=suggestions,
